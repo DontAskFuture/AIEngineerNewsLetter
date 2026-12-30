@@ -58,7 +58,7 @@ describe("buildStoryDecisionRequest", () => {
       },
     });
 
-    assert.equal(fresh.model, "perplexity/pplx-decider-flash-v1.2");
+    assert.equal(fresh.model, "perplexity/pplx-decider-flash-v1.3:free");
     assert.equal(fresh.questions.topic?.type, "choice");
     assert.equal(fresh.questions.relevance?.type, "score");
     assert.equal(fresh.state.title, "vLLM FP8 kernel");
@@ -137,7 +137,106 @@ describe("parseJevStoryDecision and relevance storage", () => {
   });
 });
 
+describe("scoringConfig free Decider candidates", () => {
+  it("keeps relevance scoring on zero-cost :free endpoints", () => {
+    assert.equal(scoringConfig.jevModel, scoringConfig.jevModelCandidates[0]);
+    assert.deepEqual(scoringConfig.jevModelCandidates, [
+      "perplexity/pplx-decider-flash-v1.3:free",
+      "perplexity/pplx-decider-v1.3:free",
+    ]);
+    for (const model of scoringConfig.jevModelCandidates) {
+      assert.equal(model.endsWith(":free"), true);
+    }
+  });
+});
+
 describe("decideStoryRelevanceBatch", () => {
+  it("falls through to the next free Decider when the primary endpoint is rate-limited", async () => {
+    const seenModels: string[] = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      seenModels.push(body.model);
+      if (body.model === "perplexity/pplx-decider-flash-v1.3:free") {
+        return {
+          ok: false,
+          status: 429,
+          json: async () => ({ error: { message: "Token rate limit exceeded", code: 429 } }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          model: "perplexity/pplx-decider-v1.3-20261112",
+          answers: {
+            topic: { type: "choice", choice: "infrastructure" },
+            relevance: { type: "score", score: 2.4, confidence: 0.8 },
+          },
+        }),
+      } as Response;
+    }) as typeof fetch;
+
+    const outcomes = await decideStoryRelevanceBatch({
+      apiKey: "test-key",
+      interestStatement: "Inference serving",
+      stories: [
+        {
+          id: 7,
+          title: "vLLM FP8 kernel",
+          excerpt: "Hopper kernels raise FP8 utilization.",
+          sourceName: "vLLM",
+          sourceCategory: "github",
+          storyTopic: null,
+        },
+      ],
+      fetchImpl,
+      concurrency: 1,
+      maxRetries: 3,
+      sleepImpl: async () => undefined,
+    });
+
+    assert.deepEqual(seenModels, [
+      "perplexity/pplx-decider-flash-v1.3:free",
+      "perplexity/pplx-decider-v1.3:free",
+    ]);
+    assert.equal(outcomes[0]?.ok, true);
+    if (outcomes[0]?.ok) {
+      assert.equal(outcomes[0].topic, "infrastructure");
+      assert.ok(outcomes[0].score >= 40);
+    }
+  });
+
+  it("fails the story only after every free Decider candidate fails", async () => {
+    const fetchImpl = (async () => {
+      return {
+        ok: false,
+        status: 404,
+        json: async () => ({ error: { message: "No endpoints found", code: 404 } }),
+      } as Response;
+    }) as typeof fetch;
+
+    const outcomes = await decideStoryRelevanceBatch({
+      apiKey: "test-key",
+      interestStatement: "Inference serving",
+      stories: [
+        {
+          id: 8,
+          title: "Missing model",
+          excerpt: "No provider.",
+          sourceName: "Lab",
+          sourceCategory: "lab_blog",
+          storyTopic: null,
+        },
+      ],
+      fetchImpl,
+      concurrency: 1,
+      maxRetries: 3,
+    });
+
+    assert.equal(outcomes[0]?.ok, false);
+    if (!outcomes[0]?.ok) assert.match(outcomes[0].error, /No endpoints found/);
+  });
+
   it("keeps a successful story when another story fails", async () => {
     const fetchImpl = (async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { state: { title: string } };

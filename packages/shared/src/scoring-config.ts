@@ -34,9 +34,15 @@ export const scoringConfig = {
   summaryModelCandidates: [deepseekFlashLatestModel],
   // Michael's Take is the only generative scoring step, and it stays on DeepSeek.
   opinionModelCandidates: [deepseekFlashLatestModel],
-  // Perplexity Decider Flash via OpenRouter's Decisions API. Scores relevance
-  // and assigns a story topic for every crawled story.
-  jevModel: "perplexity/pplx-decider-flash-v1.2",
+  // Perplexity Decider via OpenRouter's Decisions API. Scores relevance and
+  // assigns a story topic for every crawled story. Both candidates are `:free`
+  // endpoints: Flash is the high-volume primary, and the larger V1.3 model is
+  // the fallback when Flash 429s, hangs, or returns no provider.
+  jevModel: "perplexity/pplx-decider-flash-v1.3:free",
+  jevModelCandidates: [
+    "perplexity/pplx-decider-flash-v1.3:free",
+    "perplexity/pplx-decider-v1.3:free",
+  ],
   jevConcurrency: 8,
   jevTimeoutMs: 15_000,
   jevMaxRetries: 3,
@@ -57,4 +63,8 @@ export function selectSummaryModelCandidates() {
 
 export function selectOpinionModelCandidates() {
   return [...scoringConfig.opinionModelCandidates];
+}
+
+export function selectJevModelCandidates() {
+  return [...scoringConfig.jevModelCandidates];
 }
