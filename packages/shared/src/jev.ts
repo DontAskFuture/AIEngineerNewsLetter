@@ -1,4 +1,4 @@
-import { decideRetry } from "./openrouter-retry";
+import { decideRetry, isFreeTierModel } from "./openrouter-retry";
 import {
   formatWhyRelevant,
   isHumanReadableStoryTitle,
@@ -9,7 +9,7 @@ import {
   isTakePlaceholder,
   type ScoreConfidence,
 } from "./prompts";
-import { scoringConfig } from "./scoring-config";
+import { scoringConfig, selectJevModelCandidates } from "./scoring-config";
 
 /**
  * Story topics Jev assigns so the top-stories shortlist can mix subjects
@@ -62,7 +62,7 @@ export const RELEVANCE_LEVELS = [
 
 const RELEVANCE_LEVEL_SCORES = [20, 55, 80, 95] as const;
 
-const JEV_DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions";
+const JEV_DECISIONS_URL = "https://openrouter.ai/api/v1/decisions";
 const MAX_TITLE_CHARS = 240;
 const MAX_EXCERPT_CHARS = 1200;
 const MAX_SOURCE_CHARS = 160;
@@ -552,58 +552,67 @@ export async function requestJevDecision({
     "HTTP-Referer": referer,
     "X-Title": title,
   };
-  const body = JSON.stringify(request);
+  const candidates = selectJevModelCandidates();
   let lastError: Error | null = null;
 
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    if (attempt > 0) {
-      await sleepImpl(1000 * 2 ** (attempt - 1));
-    }
+  for (const model of candidates) {
+    const freeTier = isFreeTierModel(model);
+    const candidateRetries = freeTier ? 0 : maxRetries;
+    const body = JSON.stringify({ ...request, model });
 
-    let response: Response;
-    try {
-      response = await fetchImpl(JEV_DECISIONS_URL, {
-        method: "POST",
-        headers,
-        body,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error("Network error");
-      continue;
-    }
-
-    let payload: unknown;
-    try {
-      payload = await response.json();
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error("Response body error");
-      if (decideRetry({ status: 502, attempt, maxRetries, isFreeTier: false }) === "retry") {
-        continue;
+    for (let attempt = 0; attempt <= candidateRetries; attempt += 1) {
+      if (attempt > 0) {
+        await sleepImpl(1000 * 2 ** (attempt - 1));
       }
-      break;
-    }
 
-    if (!response.ok) {
-      const decisionError = extractDecisionError(payload);
-      const message = decisionError?.message ?? `Jev request failed with HTTP ${response.status}`;
-      lastError = new Error(message);
-      if (decideRetry({ status: response.status, attempt, maxRetries, isFreeTier: false }) === "retry") {
-        continue;
+      let response: Response;
+      try {
+        response = await fetchImpl(JEV_DECISIONS_URL, {
+          method: "POST",
+          headers,
+          body,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error("Network error");
+        if (decideRetry({ status: 502, attempt, maxRetries: candidateRetries, isFreeTier: freeTier }) === "retry") {
+          continue;
+        }
+        break;
       }
-      break;
-    }
 
-    const bodyError = extractDecisionError(payload);
-    if (bodyError) {
-      lastError = new Error(bodyError.message);
-      if (decideRetry({ status: bodyError.status, attempt, maxRetries, isFreeTier: false }) === "retry") {
-        continue;
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error("Response body error");
+        if (decideRetry({ status: 502, attempt, maxRetries: candidateRetries, isFreeTier: freeTier }) === "retry") {
+          continue;
+        }
+        break;
       }
-      break;
-    }
 
-    return payload;
+      if (!response.ok) {
+        const decisionError = extractDecisionError(payload);
+        const message = decisionError?.message ?? `Jev request failed with HTTP ${response.status}`;
+        lastError = new Error(message);
+        if (decideRetry({ status: response.status, attempt, maxRetries: candidateRetries, isFreeTier: freeTier }) === "retry") {
+          continue;
+        }
+        break;
+      }
+
+      const bodyError = extractDecisionError(payload);
+      if (bodyError) {
+        lastError = new Error(bodyError.message);
+        if (decideRetry({ status: bodyError.status, attempt, maxRetries: candidateRetries, isFreeTier: freeTier }) === "retry") {
+          continue;
+        }
+        break;
+      }
+
+      return payload;
+    }
   }
 
   throw lastError ?? new Error("Jev request failed");
