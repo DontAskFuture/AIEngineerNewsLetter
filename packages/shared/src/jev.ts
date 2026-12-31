@@ -1,4 +1,5 @@
-import { decideRetry } from "./openrouter-retry";
+import { ModelHealthTracker } from "./model-health";
+import { decideRetry, isFreeTierModel } from "./openrouter-retry";
 import {
   formatWhyRelevant,
   isHumanReadableStoryTitle,
@@ -9,7 +10,7 @@ import {
   isTakePlaceholder,
   type ScoreConfidence,
 } from "./prompts";
-import { scoringConfig } from "./scoring-config";
+import { scoringConfig, selectJevModelCandidates } from "./scoring-config";
 
 /**
  * Story topics Jev assigns so the top-stories shortlist can mix subjects
@@ -62,7 +63,8 @@ export const RELEVANCE_LEVELS = [
 
 const RELEVANCE_LEVEL_SCORES = [20, 55, 80, 95] as const;
 
-const JEV_DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions";
+const JEV_DECISIONS_URL = "https://openrouter.ai/api/v1/decisions";
+const jevModelHealth = new ModelHealthTracker();
 const MAX_TITLE_CHARS = 240;
 const MAX_EXCERPT_CHARS = 1200;
 const MAX_SOURCE_CHARS = 160;
@@ -332,6 +334,7 @@ export async function classifyStoryTopicsBatch({
   timeoutMs,
   maxRetries,
   sleepImpl,
+  healthTracker,
 }: {
   apiKey: string;
   stories: readonly StoryRelevanceInput[];
@@ -342,6 +345,7 @@ export async function classifyStoryTopicsBatch({
   timeoutMs?: number;
   maxRetries?: number;
   sleepImpl?: (ms: number) => Promise<void>;
+  healthTracker?: ModelHealthTracker;
 }): Promise<Array<{ documentId: number; topic: StoryTopic | null }>> {
   return mapWithConcurrency(stories, concurrency, async (story) => {
     try {
@@ -354,6 +358,7 @@ export async function classifyStoryTopicsBatch({
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(maxRetries !== undefined ? { maxRetries } : {}),
         ...(sleepImpl ? { sleepImpl } : {}),
+        ...(healthTracker ? { healthTracker } : {}),
       });
       return { documentId: story.id, topic: parseJevTopic(payload) };
     } catch {
@@ -532,6 +537,8 @@ export async function requestJevDecision({
   timeoutMs = scoringConfig.jevTimeoutMs,
   maxRetries = scoringConfig.jevMaxRetries,
   sleepImpl = sleep,
+  candidateModels,
+  healthTracker = jevModelHealth,
 }: {
   apiKey: string;
   request: JevDecisionsRequest;
@@ -541,6 +548,8 @@ export async function requestJevDecision({
   timeoutMs?: number;
   maxRetries?: number;
   sleepImpl?: (ms: number) => Promise<void>;
+  candidateModels?: readonly string[];
+  healthTracker?: ModelHealthTracker;
 }): Promise<unknown> {
   if (!apiKey) {
     throw new Error("OPENROUTER_API_KEY is not set");
@@ -552,58 +561,85 @@ export async function requestJevDecision({
     "HTTP-Referer": referer,
     "X-Title": title,
   };
-  const body = JSON.stringify(request);
+
+  const rawCandidates =
+    candidateModels && candidateModels.length > 0
+      ? candidateModels
+      : request.model === scoringConfig.jevModel
+        ? selectJevModelCandidates()
+        : [request.model];
+  const models = healthTracker.selectAvailable(rawCandidates);
   let lastError: Error | null = null;
 
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    if (attempt > 0) {
-      await sleepImpl(1000 * 2 ** (attempt - 1));
-    }
+  for (const model of models) {
+    const freeTier = isFreeTierModel(model);
+    const body = JSON.stringify({ ...request, model });
 
-    let response: Response;
-    try {
-      response = await fetchImpl(JEV_DECISIONS_URL, {
-        method: "POST",
-        headers,
-        body,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error("Network error");
-      continue;
-    }
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      if (attempt > 0) {
+        await sleepImpl(1000 * 2 ** (attempt - 1));
+      }
 
-    let payload: unknown;
-    try {
-      payload = await response.json();
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error("Response body error");
-      if (decideRetry({ status: 502, attempt, maxRetries, isFreeTier: false }) === "retry") {
+      let response: Response;
+      try {
+        response = await fetchImpl(JEV_DECISIONS_URL, {
+          method: "POST",
+          headers,
+          body,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error("Network error");
+        if (freeTier) {
+          healthTracker.recordFailure(model, 503);
+          break;
+        }
         continue;
       }
-      break;
-    }
 
-    if (!response.ok) {
-      const decisionError = extractDecisionError(payload);
-      const message = decisionError?.message ?? `Jev request failed with HTTP ${response.status}`;
-      lastError = new Error(message);
-      if (decideRetry({ status: response.status, attempt, maxRetries, isFreeTier: false }) === "retry") {
-        continue;
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error("Response body error");
+        if (decideRetry({ status: 502, attempt, maxRetries, isFreeTier: freeTier }) === "retry") {
+          continue;
+        }
+        if (freeTier) {
+          healthTracker.recordFailure(model, 502);
+        }
+        break;
       }
-      break;
-    }
 
-    const bodyError = extractDecisionError(payload);
-    if (bodyError) {
-      lastError = new Error(bodyError.message);
-      if (decideRetry({ status: bodyError.status, attempt, maxRetries, isFreeTier: false }) === "retry") {
-        continue;
+      if (!response.ok) {
+        const decisionError = extractDecisionError(payload);
+        const message = decisionError?.message ?? `Jev request failed with HTTP ${response.status}`;
+        lastError = new Error(message);
+        if (decideRetry({ status: response.status, attempt, maxRetries, isFreeTier: freeTier }) === "retry") {
+          continue;
+        }
+        // Avoid parking a healthy free model on HTTP 400 (which may be a document-specific rejection).
+        if (freeTier && response.status !== 400) {
+          healthTracker.recordFailure(model, response.status);
+        }
+        break;
       }
-      break;
-    }
 
-    return payload;
+      const bodyError = extractDecisionError(payload);
+      if (bodyError) {
+        lastError = new Error(bodyError.message);
+        if (decideRetry({ status: bodyError.status, attempt, maxRetries, isFreeTier: freeTier }) === "retry") {
+          continue;
+        }
+        if (freeTier && bodyError.status !== 400) {
+          healthTracker.recordFailure(model, bodyError.status);
+        }
+        break;
+      }
+
+      healthTracker.recordSuccess(model);
+      return payload;
+    }
   }
 
   throw lastError ?? new Error("Jev request failed");
@@ -620,6 +656,7 @@ export async function decideStoryRelevanceBatch({
   timeoutMs,
   maxRetries,
   sleepImpl,
+  healthTracker,
 }: {
   apiKey: string;
   interestStatement: string;
@@ -631,6 +668,7 @@ export async function decideStoryRelevanceBatch({
   timeoutMs?: number;
   maxRetries?: number;
   sleepImpl?: (ms: number) => Promise<void>;
+  healthTracker?: ModelHealthTracker;
 }): Promise<StoryRelevanceOutcome[]> {
   return mapWithConcurrency(stories, concurrency, async (story) => {
     try {
@@ -644,6 +682,7 @@ export async function decideStoryRelevanceBatch({
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(maxRetries !== undefined ? { maxRetries } : {}),
         ...(sleepImpl ? { sleepImpl } : {}),
+        ...(healthTracker ? { healthTracker } : {}),
       });
       const parsed = parseJevStoryDecision(payload, story.id);
       const stored = relevanceStorage(parsed);

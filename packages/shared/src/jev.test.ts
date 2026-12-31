@@ -10,10 +10,12 @@ import {
   parseJevStoryDecision,
   recordStoryTopic,
   relevanceStorage,
+  requestJevDecision,
   selectDiverseShortlist,
   storyTopicAtCap,
   storyTopicKey,
 } from "./jev";
+import { ModelHealthTracker } from "./model-health";
 import { scoringConfig } from "./scoring-config";
 
 describe("mapJevRelevanceScore", () => {
@@ -58,7 +60,7 @@ describe("buildStoryDecisionRequest", () => {
       },
     });
 
-    assert.equal(fresh.model, "perplexity/pplx-decider-flash-v1.2");
+    assert.equal(fresh.model, "perplexity/pplx-decider-flash-v1.3:free");
     assert.equal(fresh.questions.topic?.type, "choice");
     assert.equal(fresh.questions.relevance?.type, "score");
     assert.equal(fresh.state.title, "vLLM FP8 kernel");
@@ -167,12 +169,94 @@ describe("decideStoryRelevanceBatch", () => {
       fetchImpl,
       concurrency: 2,
       maxRetries: 0,
+      healthTracker: new ModelHealthTracker(),
     });
 
     assert.equal(outcomes[0]?.ok, true);
     assert.equal(outcomes[1]?.ok, false);
     if (outcomes[0]?.ok) assert.equal(outcomes[0].topic, "models");
     if (!outcomes[1]?.ok) assert.match(outcomes[1].error, /rejected/);
+  });
+
+  it("posts to /api/v1/decisions, falls through free v1.3 candidates with zero backoff, and parks dead free models", async () => {
+    const seenUrls: string[] = [];
+    const seenModels: string[] = [];
+    let sleepCalls = 0;
+    const healthTracker = new ModelHealthTracker();
+
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      seenUrls.push(String(url));
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      seenModels.push(body.model);
+
+      if (body.model === "perplexity/pplx-decider-flash-v1.3:free") {
+        return {
+          ok: false,
+          status: 429,
+          json: async () => ({ error: { message: "Rate limited", code: 429 } }),
+        } as Response;
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          model: "perplexity/pplx-decider-v1.3-20261112",
+          answers: {
+            topic: { type: "choice", choice: "infrastructure" },
+            relevance: { type: "score", score: 2.8, confidence: 0.9 },
+          },
+        }),
+      } as Response;
+    }) as typeof fetch;
+
+    const request = buildStoryDecisionRequest({
+      interestStatement: "Inference serving",
+      story: {
+        id: 10,
+        title: "vLLM FP8 kernel",
+        excerpt: "Disaggregated serving",
+        sourceName: "vLLM",
+        sourceCategory: "github",
+        storyTopic: null,
+      },
+    });
+
+    const first = await requestJevDecision({
+      apiKey: "test-key",
+      request,
+      fetchImpl,
+      healthTracker,
+      sleepImpl: async () => {
+        sleepCalls += 1;
+      },
+    });
+    assert.equal((first as { model: string }).model, "perplexity/pplx-decider-v1.3-20261112");
+    assert.equal(sleepCalls, 0);
+    assert.deepEqual(seenUrls, [
+      "https://openrouter.ai/api/v1/decisions",
+      "https://openrouter.ai/api/v1/decisions",
+    ]);
+    assert.deepEqual(seenModels, [
+      "perplexity/pplx-decider-flash-v1.3:free",
+      "perplexity/pplx-decider-v1.3:free",
+    ]);
+
+    // Second call skips the parked free flash model and goes straight to v1.3:free.
+    await requestJevDecision({
+      apiKey: "test-key",
+      request,
+      fetchImpl,
+      healthTracker,
+      sleepImpl: async () => {
+        sleepCalls += 1;
+      },
+    });
+    assert.deepEqual(seenModels, [
+      "perplexity/pplx-decider-flash-v1.3:free",
+      "perplexity/pplx-decider-v1.3:free",
+      "perplexity/pplx-decider-v1.3:free",
+    ]);
   });
 });
 
