@@ -13,8 +13,7 @@ This file applies to `apps/web/src` and its subdirectories unless a deeper file 
 - Avoid cross-importing page files. Share behavior through `lib` instead.
 - Keep browser concerns in page components and data concerns in library modules.
 - Keep DB access centralized and explicit, with external APIs wrapped in focused modules.
-- Long-running work such as crawling and scoring belongs in the worker; web helpers should only enqueue jobs.
-- `lib/scoring.ts` also exposes an inline (non-worker) scoring path used by `app/api/score-all`; that route is not currently wired to any admin control, so treat it as a legacy exception rather than the pattern to follow for new work.
+- Long-running work such as crawling and scoring belongs in the worker; web helpers should only enqueue jobs and read status/stats.
 - Admin observability helpers may read pg-boss and pipeline tables for status/error reporting, but they should not execute long-running worker logic.
 - Personalized feed reads and writes must stay scoped to the authenticated user, and deletes should preserve history with soft deletion.
 - Per-user story read lists live in `user_document_read_list`; `/read-list` shows explicitly saved documents and reuses `document_reads` for read-state.
@@ -27,10 +26,8 @@ This file applies to `apps/web/src` and its subdirectories unless a deeper file 
 - OpenRouter prompt text should come from shared prompt helpers rather than route-local or lib-local string constants.
 - Profile-level feed summary prompts should come from shared prompt helpers and summarize the selected top stories as a collection rather than replacing stored document scores.
 - Top-story profile briefings should use the existing `ranking_cache` table keyed by profile and selected story set so admin refreshes can force regeneration without changing ranking; cache version changes should force regeneration when the briefing JSON contract changes.
-- Web OpenRouter parsing should tolerate shared scoring/ranking responses with confidence and matched-signal fields while preserving displayable relevance explanations.
-- Web-triggered scoring should match worker scoring: Decider Flash for relevance and story topic on every story in the run, DeepSeek for Michael's Take on the daily top 10 only, with batch size and model ids read from shared scoring config.
-- Web OpenRouter prose calls (opinions and the industry-trend briefing) should select ordered model candidates from shared scoring config and keep the env model as the explicit final fallback.
-- Web OpenRouter env defaults may remain a DeepSeek fallback for that prose. Relevance does not fall back to a chat model.
+- Web OpenRouter prose calls (the industry-trend briefing) should select ordered model candidates from shared scoring config and keep the env model as the explicit final fallback.
+- Web OpenRouter env defaults may remain a DeepSeek fallback for that prose. Relevance scoring runs in the worker on Decider v1.3.
 - Personalized feed time windows should filter candidate documents in SQL/application code before any OpenRouter prompt is rendered.
 - Public auth actions (`loginAction` and `signupAction`) should call the shared login-attempt throttle before password verification, record the outcome for auditability, preserve `nextPath` across login error redirects, and never render raw `AUTH_ALLOWED_EMAILS` on unauthenticated pages.
 - External links (`target="_blank"`) should include `rel="noopener noreferrer"`, and `/out/[documentId]` redirects should validate `http(s):` URLs without embedded credentials and emit `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.

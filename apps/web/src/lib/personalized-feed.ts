@@ -355,7 +355,6 @@ export interface PersonalizedFeedSnapshot {
   topStoriesSummary: ProfileTopStoriesSummary | null;
   modelReleases: WatchedModelRelease[];
   modelReleasesWindowLabel: string;
-  showWhyRelevant: boolean;
   candidateCount: number;
   rankingMode: "interest_ranked" | "latest";
   rankingSummary: string;
@@ -1506,7 +1505,6 @@ async function buildPersonalizedFeedSnapshot({
   readStateUserId: number | null;
   forceSummaryRefresh?: boolean;
 }): Promise<PersonalizedFeedSnapshot> {
-  const showWhyRelevant = loadWebEnv().feedShowWhyRelevant;
   const cutoff = getTimeWindowCutoff(timeWindow);
   const windowLabel = TIME_WINDOW_LABELS[timeWindow];
   const profileSubquery = buildSelectedProfileIdSubquery(ownerUserId, profileSlug);
@@ -1557,7 +1555,6 @@ async function buildPersonalizedFeedSnapshot({
       topStoriesSummary: null,
       modelReleases,
       modelReleasesWindowLabel,
-      showWhyRelevant,
       candidateCount: 0,
       rankingMode: "latest",
       rankingSummary: "No documents are available yet. Run the worker again after more sources publish updates.",
@@ -1598,7 +1595,6 @@ async function buildPersonalizedFeedSnapshot({
       topStoriesSummary: null,
       modelReleases,
       modelReleasesWindowLabel,
-      showWhyRelevant,
       candidateCount: candidateDocuments.length,
       rankingMode: "latest",
       rankingSummary: `No interest statement is saved for ${selectedProfile.displayName} yet, so this feed is showing the newest stories in the current window.`,
@@ -1698,7 +1694,6 @@ async function buildPersonalizedFeedSnapshot({
       topStoriesSummary,
       modelReleases,
       modelReleasesWindowLabel,
-      showWhyRelevant,
       candidateCount: candidateDocuments.length,
       rankingMode: "interest_ranked",
       rankingSummary: "Ranked by pre-computed relevance scores with a freshness boost.",
@@ -1729,7 +1724,6 @@ async function buildPersonalizedFeedSnapshot({
     topStoriesSummary,
     modelReleases,
     modelReleasesWindowLabel,
-    showWhyRelevant,
     candidateCount: candidateDocuments.length,
     rankingMode: "latest",
     rankingSummary:

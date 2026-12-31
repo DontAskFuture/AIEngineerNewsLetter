@@ -33,7 +33,6 @@ interface MoreStoriesDocument {
 
 interface MoreStoriesProps {
   documents: MoreStoriesDocument[];
-  showWhyRelevant: boolean;
   showReadListActions: boolean;
   savedDocumentIds: number[];
   timeWindow: string;
@@ -45,7 +44,6 @@ const PAGE_SIZE = 20;
 
 export function MoreStories({
   documents,
-  showWhyRelevant,
   showReadListActions,
   savedDocumentIds,
   timeWindow,

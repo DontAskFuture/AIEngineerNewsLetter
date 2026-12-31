@@ -711,7 +711,6 @@ export default async function FeedPage({ searchParams }: FeedPageProps) {
             isRead: doc.isRead,
             readAt: doc.readAt ? doc.readAt.toISOString() : null,
           }))}
-          showWhyRelevant={personalizedFeed.showWhyRelevant}
         />
       )}
     </main>

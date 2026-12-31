@@ -113,10 +113,6 @@ export function getAllowedEmails() {
   return loadWebEnv().authAllowedEmails;
 }
 
-export function getAllowedEmailLabel() {
-  return getAllowedEmails().join(", ");
-}
-
 export async function assertLoginAttemptAllowed(email: string, ipAddress: string) {
   const normalizedEmail = normalizeEmail(email).slice(0, EMAIL_MAX_LENGTH);
   const normalizedIp = ipAddress.slice(0, 128);

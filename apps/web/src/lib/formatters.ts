@@ -11,15 +11,6 @@ const dateTimeFormatter = new Intl.DateTimeFormat("en-US", {
   timeZoneName: "short",
 });
 
-const fullDateFormatter = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  timeZoneName: "short",
-});
-
 export function formatCategoryLabel(value: string) {
   return value.replaceAll("_", " ");
 }
@@ -34,14 +25,6 @@ export function formatDateTime(value: Date | string | null | undefined) {
   }
 
   return dateTimeFormatter.format(new Date(value));
-}
-
-export function formatFullDateTime(value: Date | string | null | undefined) {
-  if (!value) {
-    return "Waiting for data";
-  }
-
-  return fullDateFormatter.format(new Date(value));
 }
 
 export function formatRelativeTime(value: Date | string | null | undefined) {

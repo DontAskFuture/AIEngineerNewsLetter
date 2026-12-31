@@ -70,47 +70,6 @@ export async function getScoringJobState(): Promise<ScoringJobState> {
   };
 }
 
-export async function startScoringJob(profileId: number, totalDocuments: number, totalBatches: number): Promise<number> {
-  const db = getDb();
-
-  const [row] = await db
-    .insert(schema.scoringJobs)
-    .values({
-      profileId,
-      status: "running",
-      totalDocuments,
-      totalBatches,
-    })
-    .returning({ id: schema.scoringJobs.id });
-
-  return row!.id;
-}
-
-export async function updateScoringBatch(jobId: number, batch: number, scored: number, failed: number): Promise<void> {
-  const db = getDb();
-
-  await db
-    .update(schema.scoringJobs)
-    .set({
-      currentBatch: batch,
-      scoredDocuments: sql`${schema.scoringJobs.scoredDocuments} + ${scored}`,
-      failedDocuments: sql`${schema.scoringJobs.failedDocuments} + ${failed}`,
-    })
-    .where(eq(schema.scoringJobs.id, jobId));
-}
-
-export async function completeScoringJob(jobId: number): Promise<void> {
-  const db = getDb();
-
-  await db
-    .update(schema.scoringJobs)
-    .set({
-      status: "completed",
-      completedAt: new Date(),
-    })
-    .where(eq(schema.scoringJobs.id, jobId));
-}
-
 export async function getScoringJobHistory(): Promise<ScoringJobState[]> {
   const db = getDb();
 
@@ -131,17 +90,4 @@ export async function getScoringJobHistory(): Promise<ScoringJobState[]> {
     completedAt: row.completedAt?.toISOString() ?? null,
     errorMessage: row.errorMessage,
   }));
-}
-
-export async function failScoringJob(jobId: number, errorMessage: string): Promise<void> {
-  const db = getDb();
-
-  await db
-    .update(schema.scoringJobs)
-    .set({
-      status: "failed",
-      completedAt: new Date(),
-      errorMessage,
-    })
-    .where(eq(schema.scoringJobs.id, jobId));
 }

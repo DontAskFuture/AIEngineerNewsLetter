@@ -2,15 +2,10 @@ import {
   decideRetry,
   extractBodyError,
   isFreeTierModel,
-  parseStoryOpinionsResponse,
   parseSummarizeTopStoriesResponse,
-  renderStoryOpinionsPrompt,
   renderSummarizeTopStoriesPrompt,
-  selectOpinionModelCandidates,
   selectSummaryModelCandidates,
-  type ParsedStoryOpinion,
   type ParsedTopStoriesSummary,
-  type PromptCandidate,
   type TopStoriesSummaryCandidate,
 } from "@ai-intel/shared";
 import { loadWebEnv } from "@/lib/env";
@@ -18,11 +13,8 @@ import { loadWebEnv } from "@/lib/env";
 const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
 const MAX_RETRIES = 3;
 const INITIAL_BACKOFF_MS = 1000;
-// Free-pool endpoints can hang indefinitely, so every request is bounded and a
-// timeout is treated like any other model failure.
 const REQUEST_TIMEOUT_MS = 60_000;
 
-export type InterestRankingCandidate = PromptCandidate;
 export type ProfileTopStoriesSummaryResponse = ParsedTopStoriesSummary;
 
 function sleep(ms: number): Promise<void> {
@@ -211,37 +203,4 @@ export async function summarizeTopStoriesForProfile({
     responseId: result.responseId,
     summary: result.parsed,
   };
-}
-
-export async function writeStoryOpinions({
-  profileName,
-  interestStatement,
-  candidates,
-}: {
-  profileName?: string | null | undefined;
-  interestStatement: string;
-  candidates: InterestRankingCandidate[];
-}): Promise<{ model: string; opinions: ParsedStoryOpinion[] }> {
-  if (candidates.length === 0) {
-    const env = loadWebEnv();
-    return { model: selectOpinionModelCandidates()[0] ?? env.openRouterModel, opinions: [] };
-  }
-
-  const prompt = renderStoryOpinionsPrompt({
-    profileName: profileName ?? null,
-    interestStatement,
-    candidates,
-  });
-  const allowedIds = new Set(candidates.map((candidate) => candidate.id));
-  const maxTokens = Math.min(8192, Math.max(2048, candidates.length * 300));
-  const env = loadWebEnv();
-  const result = await chatCompletion(
-    prompt.system,
-    prompt.user,
-    maxTokens,
-    (content) => parseStoryOpinionsResponse(content, allowedIds),
-    Array.from(new Set([...selectOpinionModelCandidates(), env.openRouterModel])),
-  );
-
-  return { model: result.model, opinions: result.parsed };
 }

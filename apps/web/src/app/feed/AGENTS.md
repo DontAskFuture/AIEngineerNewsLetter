@@ -9,7 +9,7 @@ This file applies to `apps/web/src/app/feed`.
 - Server actions in this folder mutate `user_profiles` (profile CRUD and default profile selection), `story_curations` ("My Take" notes, pin-to-top-10, and hide-story toggles), and `newsletter_subscribers` (public email subscription).
 - Time window, profile selection, and newsletter status banners are driven by URL search params (`window`, `profile`, `newsletter`).
 - Profile switching uses a small client selector for optimistic click feedback, but the selected profile data is still loaded by the server page from URL params.
-- `profile-selector.tsx`, `feed-story-actions.tsx`, and `more-stories.tsx` are the client components for profile switching, per-story curation ("My Take" note editor with AI draft seeding, Pin/Unpin, Hide/Unhide) plus read-list/mark-read actions, and the paginated secondary story list, respectively.
+- `profile-selector.tsx`, `feed-story-actions.tsx`, and `more-stories.tsx` are the client components for profile switching, per-story curation ("My Take" note editor with AI draft seeding, Pin/Unpin, Hide/Unhide) plus read-list/mark-read actions, and the paginated secondary story list (rendering practitioner takes via `formatPractitionerTake` and non-English translation callouts), respectively.
 - `unsubscribe/route.ts` handles one-click newsletter unsubscriptions via `token` query param.
 
 ## Implementation Guidance

@@ -16,10 +16,6 @@ export const OPINION_PENDING_TEXT = "Opinion pending.";
 /** Stored when a story is scored but is not one of the day's top takes. */
 export const TAKE_WITHHELD_TEXT = "Take withheld.";
 
-export function isOpinionPending(value: string | null | undefined): boolean {
-  return value?.trim().startsWith(OPINION_PENDING_TEXT) ?? false;
-}
-
 export function isTakePlaceholder(value: string | null | undefined): boolean {
   const text = value?.trim() ?? "";
   return text.startsWith(OPINION_PENDING_TEXT) || text.startsWith(TAKE_WITHHELD_TEXT);
@@ -43,14 +39,6 @@ export interface TopStoriesSummaryCandidate extends PromptCandidate {
   rank: number;
   score?: number | null;
   whyRelevant?: string | null;
-}
-
-export interface ParsedDocumentScore {
-  documentId: number;
-  score: number;
-  confidence: ScoreConfidence | null;
-  matchedSignals: string[];
-  whyRelevant: string;
 }
 
 export interface ParsedStoryOpinion {
